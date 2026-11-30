@@ -26,8 +26,9 @@ devtools::check()      # full R CMD check
 | `fit_candidates()` | MLE fits of lognormal, gamma, Weibull (or others) |
 | `compare_fits()` | AIC/BIC, KS/CvM/AD, exceedance probabilities, quantiles |
 | `exceed_prob()` | P(X > threshold) under a fitted distribution |
-| `make_target()` | Turn a fit into an MH target (density, log-density, true P(X > 30)) |
-| `mh_sampler()` | Metropolis-Hastings sampler with a pluggable proposal; returns chain, acceptance rate, proposal name |
+| `make_target()` | Turn a fit into an MH target (density, log-density on the Y and Z = log Y scales, true P(X > 30)) |
+| `log_target_z()` | Log density of Z = log(Y) from a positive-support log density (adds the Jacobian term `+ z`) |
+| `mh_sampler()` | Metropolis-Hastings sampler (log densities) with a pluggable proposal; returns chain, acceptance rate, proposal name |
 | `normal_rw()`, `lognormal_rw()`, `gamma_independence()` | Proposals for `mh_sampler()`: normal random walk, multiplicative (log-scale) random walk, gamma independence sampler |
 | `plot_fit_diagnostics()` | 4-panel plot: exceedance curve, Q-Q, CDF, P-P |
 | `plot_log_density()` | Fitted densities on the log10 scale |
@@ -37,8 +38,9 @@ devtools::check()      # full R CMD check
 Running the sampler on the lognormal target (`tgt` from the quick example below):
 
 ```r
-chain <- mh_sampler(tgt$density, 10000, x0 = 10, proposal = normal_rw(20))
-mean(chain$x[-(1:1000)] > 30)
+chain <- mh_sampler(tgt$log_density_z, 10000, x0 = log(10),
+                    proposal = normal_rw(1))   # chain on z = log(y)
+mean(exp(chain$x[-(1:1000)]) > 30)
 ```
 
 ## Reproducing the environmental analysis
@@ -56,6 +58,6 @@ library(mhwater)
 fits <- fit_candidates(tp_clean$value)
 compare_fits(fits, threshold = 30)
 tgt <- make_target(fits$lnorm)
-tgt$density(10)       # pass tgt$density to the MH sampler
+tgt$log_density_z(log(10))  # pass tgt$log_density_z to the MH sampler
 tgt$p_exceed          # exact answer the MH estimate should reproduce
 ```

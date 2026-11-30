@@ -4,22 +4,22 @@
 \alias{mh_sampler}
 \title{Metropolis-Hastings sampler}
 \usage{
-mh_sampler(target, n_iter, x0, proposal)
+mh_sampler(log_target, n_iter, x0, proposal)
 }
 \arguments{
-\item{target}{function of one number returning the target density
-\eqn{f(x)} (e.g. \code{make_target(fit)$density}). It may be unnormalised and
-should return 0 outside the support.}
+\item{log_target}{function of one number returning the log of the target
+density, \eqn{\log\pi(x)}; \code{-Inf} means zero density. Example:
+\code{function(x) dnorm(x, log = TRUE)}.}
 
 \item{n_iter}{total chain length, \strong{including} the starting value (so
 \code{x[1] == x0}). A single whole number, at least 2.}
 
-\item{x0}{starting value; \code{target(x0)} must be finite and > 0.}
+\item{x0}{starting value; \code{log_target(x0)} must be finite.}
 
 \item{proposal}{the proposal distribution: a list with functions
 \code{draw(x)} (one candidate given the current state \code{x}) and
-\code{q(to, from)} (density of proposing \code{to} from \code{from}), as returned by
-\code{\link[=normal_rw]{normal_rw()}}, \code{\link[=lognormal_rw]{lognormal_rw()}} or \code{\link[=gamma_independence]{gamma_independence()}}.}
+\code{log_q(to, from)} (log density of proposing \code{to} from \code{from}), as
+returned by \code{\link[=normal_rw]{normal_rw()}}, \code{\link[=lognormal_rw]{lognormal_rw()}} or \code{\link[=gamma_independence]{gamma_independence()}}.}
 }
 \value{
 A list with elements \code{x} (numeric vector of length \code{n_iter}, the
@@ -29,51 +29,58 @@ were accepted) and \code{proposal} (the proposal's \code{name}, or
 is printed and \code{NULL} is returned.
 }
 \description{
-Draws a Markov chain whose stationary distribution is the target density
-\eqn{f}. At each step a candidate \eqn{Y} is drawn from the proposal
-\eqn{g(\cdot \mid X_t)} and accepted when \eqn{U \le r(X_t, Y)}, with
-\eqn{U \sim Uniform(0, 1)} and (Rizzo 2019, Section 11.2.1, eq. 11.3)
-\deqn{r(X_t, Y) = \frac{f(Y)\, g(X_t \mid Y)}{f(X_t)\, g(Y \mid X_t)}.}
-When the candidate is rejected the chain stays at \eqn{X_t}. Because
-\eqn{U \le 1}, comparing \eqn{U} with \eqn{r} is the same as accepting with
-probability \eqn{\min(1, r)}.
+Draws a Markov chain whose stationary distribution is \eqn{\pi}, working
+entirely with log densities to reduce numerical underflow. At each step a
+candidate \eqn{Y} is drawn from the proposal \eqn{q(\cdot \mid X_t)} and
+accepted with probability
+\deqn{\alpha(x, y) = \min\left\{1,
+  \frac{\pi(y)\, q(x \mid y)}{\pi(x)\, q(y \mid x)}\right\}}
+(Chib and Greenberg 1995, eq. 4; Rizzo 2019, Section 11.2.1, eq. 11.3).
+On the log scale the log ratio is
+\deqn{\log r = \log\pi(y) + \log q(x \mid y) - \log\pi(x) -
+  \log q(y \mid x),}
+and the candidate is accepted when \eqn{\log U \le \min(0, \log r)} with
+\eqn{U \sim Uniform(0, 1)}. When the candidate is rejected the chain stays
+at \eqn{X_t}.
 }
 \details{
-For a symmetric proposal such as \code{\link[=normal_rw]{normal_rw()}},
-\eqn{g(X_t \mid Y) = g(Y \mid X_t)}, so the correction cancels and
-\eqn{r = f(Y) / f(X_t)}: this is the random walk Metropolis sampler
-(Rizzo 2019, Sections 11.2.2-11.2.3). Asymmetric proposals
-(\code{\link[=lognormal_rw]{lognormal_rw()}}) and independence proposals (\code{\link[=gamma_independence]{gamma_independence()}})
-rely on the correction.
+For a symmetric proposal such as \code{\link[=normal_rw]{normal_rw()}} the two \code{log_q} terms
+cancel and \eqn{\log r = \log\pi(y) - \log\pi(x)}: the random walk
+Metropolis sampler (Rizzo 2019, Sections 11.2.2-11.2.3).
 
-Candidates where \code{target} is 0, \code{NA} or \code{NaN} (e.g. outside the support)
-are always rejected.
+A candidate is rejected when \code{log_target(y)} is \code{-Inf} (zero density, e.g.
+outside the support), \code{NA} or \code{NaN}, when the proposal density of the
+candidate is zero, or when \eqn{\log r} is \code{NaN}/\code{NA}/\code{-Inf}.
 
-The ratio is computed on the raw density scale, as in Rizzo
-(2019). Densities can underflow (round to 0) in the far tails or for
-targets that are products of many small terms. If \code{target(x0)} is 0 for
-that reason, move the starting value toward the bulk of the target.
+The target only needs to be known up to an additive constant on
+the log scale. A starting value with a tiny but positive density is fine
+because only its log (finite) is used; the raw density may underflow to
+0 without harm.
+
+For positive-valued targets (concentrations) run the chain on
+\eqn{Z = \log Y}: pass \code{make_target(fit)$log_density_z} as \code{log_target}
+with \code{\link[=normal_rw]{normal_rw()}}, then back-transform the draws with \code{exp()}.
 }
 \examples{
 set.seed(1)
-chain <- mh_sampler(function(x) dnorm(x),
+chain <- mh_sampler(function(x) dnorm(x, log = TRUE),
                     n_iter = 5000, x0 = 0, proposal = normal_rw(2.4))
 chain$accept_rate
 mean(chain$x[-(1:500)])        # close to 0
 
+# Positive target: run on z = log(y), then back-transform with exp().
 fits <- fit_candidates(tp_clean$value)
 tgt  <- make_target(fits$lnorm, threshold = 30)
-chain <- mh_sampler(tgt$density, n_iter = 10000, x0 = 10,
-                    proposal = normal_rw(20))
-mean(chain$x[-(1:1000)] > tgt$threshold)   # compare with tgt$p_exceed
-
-# Multiplicative random walk: suits the heavy right tail of the lognormal
-chain <- mh_sampler(tgt$density, n_iter = 10000, x0 = 10,
-                    proposal = lognormal_rw(1.5))
-chain$accept_rate
-mean(chain$x[-(1:1000)] > tgt$threshold)
+chain <- mh_sampler(tgt$log_density_z, n_iter = 10000, x0 = log(14),
+                    proposal = normal_rw(1))
+y <- exp(chain$x[-(1:1000)])
+mean(y > tgt$threshold)        # compare with tgt$p_exceed
 }
 \references{
+Chib, S. and Greenberg, E. (1995). Understanding the
+Metropolis-Hastings algorithm. \emph{The American Statistician}, 49(4),
+327-335.
+
 Rizzo, M. L. (2019). \emph{Statistical Computing with R} (2nd ed.),
 Chapter 11. Chapman & Hall/CRC.
 }

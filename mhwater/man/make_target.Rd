@@ -13,18 +13,22 @@ make_target(fit, threshold = 30)
 }
 \value{
 A list with elements \code{family}, \code{params} (named numeric),
-\code{density} (function of x, the raw-scale target to pass to
-\code{\link[=mh_sampler]{mh_sampler()}}), \code{log_density} (function of x),
+\code{density} (function of y, the raw-scale density), \code{log_density}
+(function of y, log density on the Y scale), \code{log_density_z} (function of
+z, log density of \eqn{Z = \log Y}, from \code{\link[=log_target_z]{log_target_z()}}; pass this to
+\code{\link[=mh_sampler]{mh_sampler()}} with \code{\link[=normal_rw]{normal_rw()}} and back-transform draws with \code{exp()}),
 \code{threshold} and \code{p_exceed}.
 }
 \description{
 Wraps a \code{fitdist} object into the pieces a Metropolis-Hastings sampler
-needs: the target density, its log, and the exact exceedance probability
-to compare the MCMC estimate against.
+needs: the target log densities on the original (Y) and log (Z = log Y)
+scales, and the exact exceedance probability to compare the MCMC estimate
+against.
 }
 \examples{
 fit <- fitdistrplus::fitdist(rlnorm(200, 2.6, 1.4), "lnorm")
 tgt <- make_target(fit)
 tgt$density(10)
+tgt$log_density_z(log(10))
 tgt$p_exceed
 }

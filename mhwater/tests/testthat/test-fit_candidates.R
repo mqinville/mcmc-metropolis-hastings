@@ -25,4 +25,5 @@ test_that("exceed_prob and make_target match closed-form values", {
   expect_equal(tgt$density(10),
                dlnorm(10, fit$estimate[1], fit$estimate[2]))
   expect_equal(tgt$log_density(10), log(tgt$density(10)))
+  expect_equal(tgt$log_density_z(log(10)), tgt$log_density(10) + log(10))
 })
