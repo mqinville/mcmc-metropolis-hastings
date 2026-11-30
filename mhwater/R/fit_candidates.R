@@ -8,7 +8,7 @@
 #' @param x numeric vector of positive values.
 #' @param families character vector of distribution names understood by
 #'   `fitdist()` (`"lnorm"`, `"gamma"`, `"weibull"`, `"exp"`, ...).
-#'   Default: lognormal, gamma and Weibull.
+#'   Default: lognormal and gamma.
 #'
 #' @returns A named list of `fitdist` objects (names = `families`).
 #' @importFrom fitdistrplus fitdist
@@ -18,7 +18,7 @@
 #' fits <- fit_candidates(x)
 #' fits$lnorm$estimate
 #' @export
-fit_candidates <- function(x, families = c("lnorm", "gamma", "weibull")) {
+fit_candidates <- function(x, families = c("lnorm", "gamma")) {
   if (any(x <= 0, na.rm = TRUE)) stop("All values of x must be positive.")
   x <- x[!is.na(x)]
   fits <- lapply(families, function(fam) {

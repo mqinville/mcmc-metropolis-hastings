@@ -2,7 +2,7 @@ test_that("fit_candidates recovers lognormal parameters", {
   set.seed(42)
   x <- rlnorm(5000, meanlog = 2.6, sdlog = 1.4)
   fits <- fit_candidates(x)
-  expect_named(fits, c("lnorm", "gamma", "weibull"))
+  expect_named(fits, c("lnorm", "gamma"))
   expect_equal(unname(fits$lnorm$estimate), c(2.6, 1.4), tolerance = 0.05)
   expect_error(fit_candidates(c(1, 0, 2)), "positive")
 })

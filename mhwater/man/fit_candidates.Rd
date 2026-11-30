@@ -4,14 +4,14 @@
 \alias{fit_candidates}
 \title{Fit candidate distributions by maximum likelihood}
 \usage{
-fit_candidates(x, families = c("lnorm", "gamma", "weibull"))
+fit_candidates(x, families = c("lnorm", "gamma"))
 }
 \arguments{
 \item{x}{numeric vector of positive values.}
 
 \item{families}{character vector of distribution names understood by
 \code{fitdist()} (\code{"lnorm"}, \code{"gamma"}, \code{"weibull"}, \code{"exp"}, ...).
-Default: lognormal, gamma and Weibull.}
+Default: lognormal and gamma.}
 }
 \value{
 A named list of \code{fitdist} objects (names = \code{families}).

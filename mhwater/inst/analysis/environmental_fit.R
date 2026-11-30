@@ -20,7 +20,7 @@ desc <- describe_tp(x, threshold = PWQO_TP)
 print(desc, width = Inf)
 
 # 2. Fit and compare candidate distributions -----------------------------------
-fits <- fit_candidates(x, families = c("lnorm", "gamma", "weibull"))
+fits <- fit_candidates(x, families = c("lnorm", "gamma"))
 comparison <- compare_fits(fits, threshold = PWQO_TP)
 print(comparison, width = Inf)
 utils::write.csv(comparison, "output/fit_comparison.csv", row.names = FALSE)

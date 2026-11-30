@@ -4,7 +4,7 @@
 \alias{site_median_check}
 \title{Sensitivity check: one value per site}
 \usage{
-site_median_check(data, families = c("lnorm", "gamma", "weibull"))
+site_median_check(data, families = c("lnorm", "gamma"))
 }
 \arguments{
 \item{data}{cleaned data with columns \code{site} and \code{value}.}

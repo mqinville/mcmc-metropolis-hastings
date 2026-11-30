@@ -42,7 +42,7 @@ censoring_check <- function(data, family = "lnorm") {
 #' d <- data.frame(site = rep(1:60, each = 5), value = rlnorm(300, 2.6, 1.4))
 #' site_median_check(d)
 #' @export
-site_median_check <- function(data, families = c("lnorm", "gamma", "weibull")) {
+site_median_check <- function(data, families = c("lnorm", "gamma")) {
   med <- data |>
     dplyr::group_by(.data$site) |>
     dplyr::summarise(m = stats::median(.data$value)) |>

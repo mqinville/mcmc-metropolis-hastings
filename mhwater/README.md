@@ -23,7 +23,7 @@ devtools::check()      # full R CMD check
 | `read_pwqmn()` | Read the raw PWQMN CSV (Latin-1, all columns as text) |
 | `clean_tp()` | Keep one analyte, drop duplicate rows, handle `<DL` values |
 | `describe_tp()` | Descriptive summary + empirical exceedance proportion |
-| `fit_candidates()` | MLE fits of lognormal, gamma, Weibull (or others) |
+| `fit_candidates()` | MLE fits of lognormal and gamma (or other `fitdistrplus` families) |
 | `compare_fits()` | AIC/BIC, KS/CvM/AD, exceedance probabilities, quantiles |
 | `exceed_prob()` | P(X > threshold) under a fitted distribution |
 | `make_target()` | Turn a fit into an MH target (density, log-density on the Y and Z = log Y scales, true P(X > 30)) |
