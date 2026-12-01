@@ -1,0 +1,691 @@
+---
+title: "PWQMN 2025 Metropolis-Hastings Analysis Code"
+author: "Matthew Kai Kai and Felix Mainville"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+  pdf_document:
+    latex_engine: xelatex
+    toc: true
+---
+
+```{r setup, message=FALSE, warning=FALSE}
+# structure: define the target, define the proposal, run the chain, discard
+# burn-in, and examine the output.
+
+library(tidyverse)
+library(coda)
+
+set.seed(4000)
+```
+
+# 1. Import the official PWQMN 2025 data
+
+```{r import-data}
+data_file <- "PWQMN_2025.csv"
+
+if (!file.exists(data_file)) {
+  stop(
+    "PWQMN_2025.csv was not found. Put the CSV in the same folder as this Rmd file."
+  )
+}
+
+pwqmn <- read_csv(
+  data_file,
+  show_col_types = FALSE,
+  na = c("", "NA", "N/A", "NULL"),
+  locale = locale(encoding = "UTF-8")
+)
+
+# Convert text safely for plotting and PDF/HTML output. The PWQMN file can
+# contain a micro symbol encoded as a non-UTF-8 byte; that caused the
+# grid.Call(... utf8towcs) error
+safe_text <- function(x) {
+  x <- as.character(x)
+  x <- iconv(x, from = "", to = "UTF-8", sub = "")
+  x <- str_replace_all(x, "µ", "u")
+  x <- str_replace_all(x, "μ", "u")
+  x <- str_squish(x)
+  x
+}
+
+# Convert the official headings to simple R names.
+names(pwqmn) <- names(pwqmn) |>
+  str_to_lower() |>
+  str_replace_all("[^a-z0-9]+", "_") |>
+  str_replace_all("^_|_$", "")
+
+# The post-2021 PWQMN metadata identifies these fields:
+# collection_site, analyte, collection_date, result, units,
+# detection_limit, result_call, and method.
+required_columns <- c(
+  "collection_site",
+  "analyte",
+  "collection_date",
+  "result",
+  "units",
+  "result_call"
+)
+
+missing_columns <- setdiff(required_columns, names(pwqmn))
+
+if (length(missing_columns) > 0) {
+  stop(
+    "The CSV headings do not match the official post-2021 PWQMN structure. Missing: ",
+    paste(missing_columns, collapse = ", "),
+    ". Run names(pwqmn) and compare the headings with the metadata."
+  )
+}
+
+# Preserve station IDs as character values so leading zeroes are not lost.
+pwqmn <- pwqmn |>
+  mutate(
+    collection_site = safe_text(collection_site),
+    analyte = safe_text(analyte),
+    units = safe_text(units),
+    result_call = safe_text(result_call),
+    result_original = safe_text(result),
+    result = suppressWarnings(as.numeric(result)),
+    collection_date = as.Date(
+      parse_date_time(
+        as.character(collection_date),
+        orders = c("ymd", "mdy", "dmy", "Ymd HMS", "mdY HMS", "dmY HMS"),
+        quiet = TRUE
+      )
+    )
+  )
+
+dim(pwqmn)
+names(pwqmn)
+head(pwqmn)
+```
+
+# 2. Select total phosphorus
+
+```{r select-parameter}
+# Print all analyte names containing "phosph" so the exact label is visible.
+phosphorus_names <- pwqmn |>
+  distinct(analyte) |>
+  filter(str_detect(str_to_lower(analyte), "phosph")) |>
+  arrange(analyte)
+
+phosphorus_names
+
+# Find labels containing both "phosph" and "total".
+total_phosphorus_names <- phosphorus_names |>
+  filter(str_detect(str_to_lower(analyte), "total|tot"))
+
+total_phosphorus_names
+
+if (nrow(total_phosphorus_names) == 0) {
+  stop(
+    "No total-phosphorus analyte was found. Review phosphorus_names and enter ",
+    "the exact analyte label manually in selected_analyte."
+  )
+}
+
+# Use the most common matching analyte label.
+selected_analyte <- pwqmn |>
+  filter(analyte %in% total_phosphorus_names$analyte) |>
+  count(analyte, sort = TRUE) |>
+  slice(1) |>
+  pull(analyte)
+
+selected_analyte
+```
+
+# 3. Clean the selected measurements
+
+```{r clean-data}
+# Keep the selected analyte and valid positive numerical measurements.
+# RESULT CALL identifies whether a value was above or below the detection limit.
+# The primary analysis excludes records explicitly marked BDL or below detection.
+phosphorus <- pwqmn |>
+  filter(analyte == selected_analyte) |>
+  mutate(
+    result_call_text = str_to_upper(coalesce(as.character(result_call), "")),
+    below_detection = str_detect(result_call_text, "BDL|BELOW|<")
+  ) |>
+  filter(
+    is.finite(result),
+    result > 0,
+    !below_detection
+  )
+
+# Use the most common measurement unit only.
+unit_table <- phosphorus |>
+  count(units, sort = TRUE)
+
+unit_table
+selected_unit <- safe_text(unit_table$units[1])
+
+# Keep plot labels plain ASCII. For example, a corrupted microgram symbol such
+# as "�g/L" becomes "ug/L" rather than causing a graphics encoding error.
+plot_unit <- safe_text(selected_unit)
+plot_analyte <- safe_text(selected_analyte)
+
+phosphorus <- phosphorus |>
+  filter(units == selected_unit)
+
+# Select the station with the largest number of valid observations.
+station_table <- phosphorus |>
+  count(collection_site, sort = TRUE)
+
+head(station_table, 20)
+selected_station <- station_table$collection_site[1]
+
+water <- phosphorus |>
+  filter(collection_site == selected_station) |>
+  distinct(collection_site, collection_date, analyte, result, units, .keep_all = TRUE) |>
+  arrange(collection_date)
+
+# If the best station has fewer than 10 observations, use all valid observations
+# for this analyte and unit. This is a pooled analysis and must be described as a
+# limitation in the report.
+if (nrow(water) < 10) {
+  warning(
+    "The most populated station has fewer than 10 observations. Using all valid ",
+    "stations for the selected analyte and unit."
+  )
+
+  water <- phosphorus |>
+    distinct(collection_site, collection_date, analyte, result, units, .keep_all = TRUE) |>
+    arrange(collection_date)
+
+  analysis_scope <- "All valid stations combined"
+} else {
+  analysis_scope <- paste("Collection site", selected_station)
+}
+
+if (nrow(water) < 10) {
+  stop(
+    "Fewer than 10 valid total-phosphorus observations remain. Review the exact ",
+    "analyte name, RESULT column, UNITS, and RESULT CALL values."
+  )
+}
+
+cat("Selected analyte:", selected_analyte, "\n")
+cat("Selected unit:", selected_unit, "\n")
+cat("Analysis scope:", analysis_scope, "\n")
+cat("Final sample size:", nrow(water), "\n")
+
+# All plot labels are guaranteed valid UTF-8 / ASCII-safe text.
+analysis_scope <- safe_text(analysis_scope)
+plot_unit <- safe_text(selected_unit)
+plot_analyte <- safe_text(selected_analyte)
+
+summary(water$result)
+```
+
+# 4. Explore the water-quality data
+
+```{r exploratory-plots, fig.width=8, fig.height=5}
+ggplot(water, aes(x = result)) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    bins = 20,
+    colour = "black",
+    fill = "lightblue"
+  ) +
+  geom_density(colour = "blue", linewidth = 1) +
+  labs(
+    title = paste("Distribution of", plot_analyte),
+    subtitle = analysis_scope,
+    x = paste("Concentration", plot_unit),
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+```{r time-plot, fig.width=8, fig.height=5}
+ggplot(water, aes(x = collection_date, y = result)) +
+  geom_line(colour = "grey50") +
+  geom_point(colour = "blue", size = 2) +
+  labs(
+    title = paste(plot_analyte, "over time"),
+    subtitle = analysis_scope,
+    x = "Collection date",
+    y = paste("Concentration", plot_unit)
+  ) +
+  theme_minimal()
+```
+
+# 5. Fit a lognormal target distribution
+
+```{r fit-target}
+# Positive environmental concentrations are often right-skewed. A lognormal
+# target means log(Y) is normally distributed. Estimate its two parameters from
+# the cleaned observations.
+meanlog_hat <- mean(log(water$result))
+sdlog_hat <- sd(log(water$result))
+
+c(meanlog = meanlog_hat, sdlog = sdlog_hat)
+
+# Target density on the LOG-CONCENTRATION scale.
+# Working on the log scale guarantees positive concentrations after exp().
+target <- function(z) {
+  dnorm(z, mean = meanlog_hat, sd = sdlog_hat, log = TRUE)
+}
+```
+
+# 6. Confirm the fitted target before running MCMC
+
+```{r fitted-target-plot, fig.width=8, fig.height=5}
+x_grid <- seq(
+  min(water$result),
+  quantile(water$result, 0.995),
+  length.out = 500
+)
+
+fitted_curve <- data.frame(
+  x = x_grid,
+  density = dlnorm(x_grid, meanlog = meanlog_hat, sdlog = sdlog_hat)
+)
+
+ggplot(water, aes(x = result)) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    bins = 20,
+    colour = "black",
+    fill = "grey85"
+  ) +
+  geom_line(
+    data = fitted_curve,
+    aes(x = x, y = density),
+    colour = "red",
+    linewidth = 1,
+    inherit.aes = FALSE
+  ) +
+  labs(
+    title = "Observed data and fitted lognormal target",
+    subtitle = analysis_scope,
+    x = paste("Concentration", plot_unit),
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+# 7. Define a positive multiplicative proposal
+
+```{r proposal-function}
+# This proposal follows the supplied lognormal-house-price example. If the
+# current concentration is x, propose y = x * exp(epsilon), where epsilon is
+# Normal(0, step_size). The proposal always stays positive.
+proposal_function <- function(current_value, step_size) {
+  epsilon <- rnorm(1, mean = 0, sd = step_size)
+  proposed_value <- current_value * exp(epsilon)
+
+  list(
+    proposed_value = proposed_value,
+    epsilon = epsilon
+  )
+}
+```
+
+# 8. Define the target density on the original concentration scale
+
+```{r target-original-scale}
+# The fitted target is lognormal. dlnorm(..., log = TRUE) returns the log
+# density. Returning -Inf outside the support prevents invalid concentrations.
+log_target <- function(x) {
+  if (!is.finite(x) || x <= 0) return(-Inf)
+
+  dlnorm(
+    x,
+    meanlog = meanlog_hat,
+    sdlog = sdlog_hat,
+    log = TRUE
+  )
+}
+```
+
+# 9. Adaptive Metropolis-Hastings sampler
+
+```{r metropolis-function}
+run_metropolis <- function(
+    start_value,
+    iterations,
+    initial_step,
+    burn_in = floor(iterations / 5),
+    target_acceptance = 0.44,
+    learning_rate = 0.05) {
+
+  # The 0.44 target is a commonly used benchmark for a one-dimensional
+  # random-walk target. Adaptation is restricted to burn-in so the retained
+  # chain uses a fixed proposal kernel.
+  chain <- numeric(iterations)
+  accepted <- logical(iterations)
+  step_history <- numeric(iterations)
+
+  current_value <- start_value
+  step_size <- initial_step
+
+  for (t in 1:iterations) {
+    proposal_output <- proposal_function(current_value, step_size)
+    proposed_value <- proposal_output$proposed_value
+    epsilon <- proposal_output$epsilon
+
+    # The proposal is lognormal and therefore asymmetric on the original
+    # concentration scale. Its Hastings correction is proposed/current, whose
+    # logarithm is epsilon. This term must be included.
+    log_acceptance_ratio <-
+      log_target(proposed_value) -
+      log_target(current_value) +
+      epsilon
+
+    accepted_this_step <- 0
+
+    if (log(runif(1)) < min(0, log_acceptance_ratio)) {
+      current_value <- proposed_value
+      accepted[t] <- TRUE
+      accepted_this_step <- 1
+    }
+
+    # Adapt step size only during burn-in. Updating log(step_size) guarantees
+    # that the proposal standard deviation remains positive.
+    if (t <= burn_in) {
+      log_step_size <-
+        log(step_size) +
+        learning_rate * (accepted_this_step - target_acceptance)
+
+      step_size <- exp(log_step_size)
+    }
+
+    chain[t] <- current_value
+    step_history[t] <- step_size
+  }
+
+  retained_index <- (burn_in + 1):iterations
+
+  list(
+    full_chain = chain,
+    chain = chain[retained_index],
+    accepted = accepted,
+    acceptance_rate = mean(accepted[retained_index]),
+    final_step_size = step_size,
+    step_history = step_history,
+    burn_in = burn_in
+  )
+}
+```
+
+# 10. Run adaptive chains from different initial step sizes
+
+```{r run-chains}
+iterations <- 10000
+burn_in <- floor(iterations / 5)
+start_value <- median(water$result)
+
+# These are log-relative proposal scales. Adaptation moves each scale toward an
+# acceptance rate near 0.44 during burn-in.
+initial_steps <- c(
+  small = 0.02,
+  moderate = 0.20,
+  large = 1.00
+)
+
+chains <- lapply(initial_steps, function(initial_step) {
+  run_metropolis(
+    start_value = start_value,
+    iterations = iterations,
+    initial_step = initial_step,
+    burn_in = burn_in,
+    target_acceptance = 0.44,
+    learning_rate = 0.05
+  )
+})
+
+post_burn_chains <- lapply(chains, function(output) output$chain)
+
+acceptance_rates <- sapply(chains, function(output) output$acceptance_rate)
+final_step_sizes <- sapply(chains, function(output) output$final_step_size)
+
+acceptance_rates
+final_step_sizes
+```
+
+# 10a. Inspect proposal adaptation during burn-in
+
+```{r adaptation-plot, fig.width=8, fig.height=5}
+adaptation_data <- bind_rows(lapply(names(chains), function(name) {
+  tibble(
+    iteration = 1:burn_in,
+    step_size = chains[[name]]$step_history[1:burn_in],
+    initial_step = name
+  )
+}))
+
+ggplot(adaptation_data, aes(x = iteration, y = step_size, colour = initial_step)) +
+  geom_line(linewidth = 0.8) +
+  scale_y_log10() +
+  labs(
+    title = "Adaptive proposal scale during burn-in",
+    x = "Burn-in iteration",
+    y = "Proposal step size on log scale",
+    colour = "Initial step"
+  ) +
+  theme_minimal()
+```
+
+# 11. Summary diagnostics
+
+```{r diagnostics}
+chain_summary <- tibble(
+  proposal = names(initial_steps),
+  initial_step = initial_steps,
+  final_step_size = final_step_sizes,
+  acceptance_rate = acceptance_rates,
+  mean = sapply(post_burn_chains, mean),
+  median = sapply(post_burn_chains, median),
+  sd = sapply(post_burn_chains, sd),
+  lag1_acf = sapply(post_burn_chains, function(x) {
+    as.numeric(acf(x, plot = FALSE, lag.max = 1)$acf[2])
+  }),
+  ESS = sapply(post_burn_chains, function(x) {
+    unname(effectiveSize(mcmc(x)))
+  })
+) |>
+  mutate(
+    ESS_per_iteration = ESS / lengths(post_burn_chains),
+    MCSE_mean = sd / sqrt(ESS)
+  )
+
+chain_summary
+```
+
+# 12. Trace plots
+
+```{r trace-plots, fig.width=9, fig.height=8}
+trace_data <- bind_rows(lapply(names(post_burn_chains), function(name) {
+  tibble(
+    iteration = seq_along(post_burn_chains[[name]]),
+    concentration = post_burn_chains[[name]],
+    proposal = name
+  )
+}))
+
+ggplot(trace_data, aes(x = iteration, y = concentration)) +
+  geom_line(linewidth = 0.3, colour = "blue") +
+  facet_wrap(~ proposal, ncol = 1, scales = "free_y") +
+  labs(
+    title = "Metropolis-Hastings trace plots after burn-in",
+    x = "Iteration after burn-in",
+    y = paste("Concentration", plot_unit)
+  ) +
+  theme_minimal()
+```
+
+# 13. Histograms and target comparison
+
+```{r histogram-comparison, fig.width=9, fig.height=8}
+histogram_data <- bind_rows(lapply(names(post_burn_chains), function(name) {
+  tibble(
+    concentration = post_burn_chains[[name]],
+    proposal = name
+  )
+}))
+
+ggplot(histogram_data, aes(x = concentration)) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    bins = 30,
+    colour = "black",
+    fill = "lightblue"
+  ) +
+  geom_line(
+    data = fitted_curve,
+    aes(x = x, y = density),
+    colour = "red",
+    linewidth = 1,
+    inherit.aes = FALSE
+  ) +
+  facet_wrap(~ proposal, ncol = 1, scales = "free_y") +
+  coord_cartesian(
+    xlim = c(0, quantile(histogram_data$concentration, 0.99))
+  ) +
+  labs(
+    title = "MH samples compared with the fitted lognormal target",
+    subtitle = "Red curve is the fitted target density",
+    x = paste("Concentration", plot_unit),
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+# 14. Autocorrelation plots
+
+```{r autocorrelation-plots, fig.width=9, fig.height=8}
+acf_data <- bind_rows(lapply(names(post_burn_chains), function(name) {
+  acf_output <- acf(
+    post_burn_chains[[name]],
+    lag.max = 40,
+    plot = FALSE
+  )
+
+  tibble(
+    lag = as.numeric(acf_output$lag),
+    autocorrelation = as.numeric(acf_output$acf),
+    proposal = name
+  )
+}))
+
+ggplot(acf_data, aes(x = lag, y = autocorrelation)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_segment(aes(xend = lag, yend = 0), colour = "blue") +
+  facet_wrap(~ proposal, ncol = 1) +
+  labs(
+    title = "Autocorrelation after burn-in",
+    x = "Lag",
+    y = "Autocorrelation"
+  ) +
+  theme_minimal()
+```
+
+# 15. Compare MCMC with direct sampling
+
+```{r direct-sampling-comparison}
+# Direct sampling is available for a fitted lognormal distribution and provides
+# a benchmark for evaluating whether the MCMC reproduces the target.
+moderate_chain <- post_burn_chains$moderate
+
+direct_sample <- rlnorm(
+  length(moderate_chain),
+  meanlog = meanlog_hat,
+  sdlog = sdlog_hat
+)
+
+comparison <- tibble(
+  method = c("Observed data", "Direct sampling", "MH moderate proposal"),
+  mean = c(mean(water$result), mean(direct_sample), mean(moderate_chain)),
+  median = c(median(water$result), median(direct_sample), median(moderate_chain)),
+  sd = c(sd(water$result), sd(direct_sample), sd(moderate_chain)),
+  q025 = c(
+    quantile(water$result, 0.025),
+    quantile(direct_sample, 0.025),
+    quantile(moderate_chain, 0.025)
+  ),
+  q975 = c(
+    quantile(water$result, 0.975),
+    quantile(direct_sample, 0.975),
+    quantile(moderate_chain, 0.975)
+  )
+)
+
+comparison
+```
+
+# 16. Optional simulation study with a known target
+
+```{r known-target-simulation}
+# This section isolates the algorithm from the water data. If this works but the
+# environmental fit is poor, the issue is the environmental model, not the MH
+# accept/reject code.
+
+known_target <- function(x) {
+  dnorm(x, mean = 0, sd = 1, log = TRUE)
+}
+
+run_known_target <- function(start_value, iterations, proposal_sd) {
+  chain <- numeric(iterations + 1)
+  accepted <- logical(iterations)
+  chain[1] <- start_value
+
+  for (i in 1:iterations) {
+    proposal <- rnorm(1, chain[i], proposal_sd)
+    log_ratio <- known_target(proposal) - known_target(chain[i])
+
+    if (log(runif(1)) < min(0, log_ratio)) {
+      chain[i + 1] <- proposal
+      accepted[i] <- TRUE
+    } else {
+      chain[i + 1] <- chain[i]
+    }
+  }
+
+  list(chain = chain, acceptance_rate = mean(accepted))
+}
+
+known_output <- run_known_target(
+  start_value = 3,
+  iterations = 10000,
+  proposal_sd = 1
+)
+
+known_chain <- known_output$chain[-(1:2000)]
+
+c(
+  estimated_mean = mean(known_chain),
+  true_mean = 0,
+  estimated_sd = sd(known_chain),
+  true_sd = 1,
+  acceptance_rate = known_output$acceptance_rate
+)
+```
+
+# 17. Save outputs
+
+```{r save-outputs}
+write_csv(water, "PWQMN_clean_water_data.csv")
+write_csv(chain_summary, "PWQMN_MH_chain_summary.csv")
+write_csv(comparison, "PWQMN_MH_direct_comparison.csv")
+
+saveRDS(
+  list(
+    selected_analyte = selected_analyte,
+    selected_unit = selected_unit,
+    analysis_scope = analysis_scope,
+    water_data = water,
+    fitted_meanlog = meanlog_hat,
+    fitted_sdlog = sdlog_hat,
+    chains = chains,
+    post_burn_chains = post_burn_chains,
+    initial_steps = initial_steps,
+    final_step_sizes = final_step_sizes,
+    chain_summary = chain_summary,
+    direct_sample = direct_sample,
+    comparison = comparison
+  ),
+  file = "PWQMN_MH_analysis_objects.rds"
+)
+```
