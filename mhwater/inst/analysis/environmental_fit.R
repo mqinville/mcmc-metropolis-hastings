@@ -31,6 +31,9 @@ plot_fit_diagnostics(fits, threshold = PWQO_TP,
 ggplot2::ggsave("figures/tp_fitted_densities_log.png",
                 plot_log_density(fits, threshold = PWQO_TP),
                 width = 7, height = 4.5, dpi = 300)
+ggplot2::ggsave("figures/tp_histogram_raw.png",
+                plot_tp_histogram(x, threshold = PWQO_TP),
+                width = 7, height = 4.5, dpi = 300)
 
 # 4. Sensitivity checks ---------------------------------------------------------
 print(censoring_check(tp_clean, "lnorm"))   # DL/2 vs censored MLE

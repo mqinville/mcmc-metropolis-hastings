@@ -106,3 +106,35 @@ plot_log_density <- function(fits, threshold = 30, bins = 60) {
     ggplot2::theme_minimal() +
     ggplot2::theme(legend.position = "top")
 }
+
+#' Histogram of total phosphorus on the original scale
+#'
+#' Histogram of the raw (untransformed) concentrations with the guideline
+#' drawn as a dashed red line. The axis is deliberately neither logged nor
+#' trimmed: with a long right tail (PWQMN 2025 TP reaches 10,300
+#' \eqn{\mu}g/L) nearly all samples fall in the first few bins, which is the
+#' skewness that motivates the log-scale view in [plot_log_density()].
+#'
+#' @param x numeric vector of positive measurements, e.g. `tp_clean$value`.
+#' @param threshold guideline value drawn as a dashed line. Default 30.
+#' @param bins number of histogram bins. Default 60.
+#'
+#' @returns A `ggplot` object.
+#' @importFrom ggplot2 ggplot aes geom_histogram geom_vline labs
+#'   theme_minimal
+#' @examples
+#' set.seed(1)
+#' plot_tp_histogram(rlnorm(300, 2.6, 1.4))
+#' @export
+plot_tp_histogram <- function(x, threshold = 30, bins = 60) {
+  ggplot2::ggplot(tibble::tibble(x = x), ggplot2::aes(x = .data$x)) +
+    ggplot2::geom_histogram(bins = bins, fill = "steelblue",
+                            colour = "white") +
+    ggplot2::geom_vline(xintercept = threshold, linetype = "dashed",
+                        colour = "red") +
+    ggplot2::labs(title = "PWQMN 2025 total phosphorus (original scale)",
+                  subtitle = paste0("Dashed line: PWQO ", threshold,
+                                    " \u00b5g/L"),
+                  x = "Total phosphorus (\u00b5g/L)", y = "Count") +
+    ggplot2::theme_minimal()
+}
