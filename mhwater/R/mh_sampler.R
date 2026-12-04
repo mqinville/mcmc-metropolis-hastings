@@ -70,11 +70,12 @@
 #' mean(y > tgt$threshold)        # compare with tgt$p_exceed
 #' @export
 mh_sampler <- function(log_target, n_iter, x0, proposal) {
-  if (!is.numeric(n_iter) || length(n_iter) != 1 || !is.finite(n_iter) ||
-      n_iter != round(n_iter)) {
+  
+  if (!is.numeric(n_iter) || length(n_iter) != 1 || !is.finite(n_iter) || n_iter != round(n_xiter)) {
     print("n_iter must be a single whole number, at least 2.")
     return(NULL)
   }
+  
   if (n_iter < 2) {
     print("n_iter must be at least 2.")
     return(NULL)
@@ -82,15 +83,13 @@ mh_sampler <- function(log_target, n_iter, x0, proposal) {
 
   if (!is.list(proposal) || !is.function(proposal$draw) ||
       !is.function(proposal$log_q)) {
-    print(paste0("proposal must be a list with functions draw(x) and ",
-                 "log_q(to, from), e.g. normal_rw(1)."))
+    print("proposal must be a list with functions draw(x) and log_q(to, from), e.g. normal_rw(1)."))
     return(NULL)
   }
 
   current_lp <- log_target(x0)
   if (length(current_lp) != 1 || !is.finite(current_lp)) {
-    print(paste0("log_target(x0) is not finite: choose a starting value ",
-                 "inside the support of the target."))
+    print("log_target(x0) is not finite: choose a starting value inside the supiport of the target.")
     return(NULL)
   }
 

@@ -1,7 +1,7 @@
 # =============================================================================
 # STAT*4000 MCMC Project - Environmental Application (Objective 2)
 # Step 1: Clean PWQMN 2025 total phosphorus data
-# Step 2: Fit and compare candidate distributions (lognormal, gamma, Weibull)
+# Step 2: Fit and compare candidate distributions (lognormal, gamma)
 #
 # Run from the "MCMC Research Project" folder (setwd() there, or open it as
 # the working directory). Expects: data/PWQMN_2025.csv
@@ -9,9 +9,10 @@
 # Outputs
 #   data/tp_clean.csv          cleaned TP observations (one row per sample)
 #   output/cleaning_log.csv    row counts after each cleaning step
-#   output/fit_comparison.csv  AIC / BIC / GOF statistics + exceedance probs
+#   output/fit_comparison.csv  logLik / AIC / BIC, exceedance probs, quantiles
 #   output/tp_fits.rds         fitted parameters -> target for the MH sampler
-#   figures/*.png              histogram + 4-panel fit diagnostics
+#   figures/*.png              histogram, 2-panel fit diagnostics (CDF + Q-Q),
+#                              fitted densities on the log10 scale
 # =============================================================================
 
 suppressPackageStartupMessages({
@@ -74,7 +75,7 @@ stopifnot(!any(duplicated(tp[, c("site", "date", "time")])))
 # -----------------------------------------------------------------------------
 # Below-detection-limit (BDL) values are stored as text, e.g. "<0.2".
 # Only 20 of ~3,700 samples (~0.5%) are BDL, so we substitute DL/2 for the
-# main analysis and check that a censored-likelihood fit gives the same answer.
+# main analysis.
 tp <- tp |>
   mutate(
     censored   = result_call == "BDL",
@@ -128,13 +129,12 @@ ggsave("figures/tp_histogram_log.png", p_hist, width = 7, height = 4.5, dpi = 30
 # -----------------------------------------------------------------------------
 # 6. FIT CANDIDATE DISTRIBUTIONS (maximum likelihood)
 # -----------------------------------------------------------------------------
-# All three are positive, right-skewed families (proposal: gamma + lognormal;
-# Weibull added as a common third environmental candidate).
+# Two positive, right-skewed candidate families (as in the proposal):
+# lognormal and gamma.
 fit_ln <- fitdist(x, "lnorm")
 # Gamma needs a sensible start (default moment start is poor for heavy tails).
 fit_ga <- fitdist(x, "gamma", start = list(shape = 0.5, rate = 0.5 / mean(x)))
-fit_wb <- fitdist(x, "weibull")
-fits   <- list(lognormal = fit_ln, gamma = fit_ga, weibull = fit_wb)
+fits   <- list(lognormal = fit_ln, gamma = fit_ga)
 
 lapply(fits, summary)
 
@@ -148,9 +148,7 @@ p_exceed <- c(
   lognormal = plnorm(PWQO_TP, fit_ln$estimate["meanlog"], fit_ln$estimate["sdlog"],
                      lower.tail = FALSE),
   gamma     = pgamma(PWQO_TP, fit_ga$estimate["shape"], fit_ga$estimate["rate"],
-                     lower.tail = FALSE),
-  weibull   = pweibull(PWQO_TP, fit_wb$estimate["shape"], fit_wb$estimate["scale"],
-                       lower.tail = FALSE)
+                     lower.tail = FALSE)
 )
 
 # Model-implied upper quantiles vs empirical (tail fit matters for exceedance)
@@ -162,7 +160,6 @@ comparison <- tibble(
   param_2 = sapply(fits, \(f) sprintf("%s = %.4g", names(f$estimate)[2], f$estimate[2])),
   logLik  = sapply(fits, \(f) f$loglik),
   AIC     = gof$aic, BIC = gof$bic,
-  KS      = gof$ks, CvM = gof$cvm, AD = gof$ad,
   P_exceed_30 = p_exceed,
   q50 = unlist(q_model[1, ]), q90 = unlist(q_model[2, ]), q99 = unlist(q_model[3, ])
 ) |>
@@ -177,31 +174,19 @@ comparison_out <- bind_rows(comparison, empirical_row)
 print(comparison_out, width = Inf)
 write_csv(comparison_out, "output/fit_comparison.csv")
 
-# NOTE on GOF stats: AD = Inf for gamma/Weibull because their fitted CDF
-# rounds to exactly 1 at the largest observations (10,300 ug/L) -> log(0).
-# That is itself evidence their tails are far too light.
-
 # Diagnostic plots. Log axes are needed, otherwise everything is squashed at 0.
-png("figures/tp_fit_diagnostics.png", width = 10, height = 8, units = "in", res = 300)
-par(mfrow = c(2, 2))
-leg <- c("Lognormal", "Gamma", "Weibull")
-# Panel 1: exceedance curve P(X > x), log-log. This is what matters for the
-# PWQO exceedance question, and shows tail behaviour clearly.
-xs <- sort(x); emp_surv <- 1 - (seq_along(xs) - 0.5) / length(xs)
-plot(xs, emp_surv, log = "xy", pch = 16, cex = 0.3, col = "grey40",
-     main = "Exceedance curve P(X > x)", xlab = "TP (\u00b5g/L)", ylab = "P(X > x)")
-xg2 <- exp(seq(log(min(xs)), log(max(xs)), length.out = 400))
-lines(xg2, plnorm(xg2, fit_ln$estimate[1], fit_ln$estimate[2], lower.tail = FALSE), col = 2, lwd = 2)
-lines(xg2, pgamma(xg2, fit_ga$estimate[1], fit_ga$estimate[2], lower.tail = FALSE), col = 3, lwd = 2)
-lines(xg2, pweibull(xg2, fit_wb$estimate[1], fit_wb$estimate[2], lower.tail = FALSE), col = 4, lwd = 2)
-abline(v = PWQO_TP, lty = 2)
-legend("bottomleft", c("Empirical", leg), col = c("grey40", 2:4),
-       pch = c(16, NA, NA, NA), lty = c(NA, 1, 1, 1), bty = "n")
-qqcomp(fits, legendtext = leg, fitcol = 2:4, xlogscale = TRUE, ylogscale = TRUE,
+# (a) empirical vs fitted CDF, (b) Q-Q plot on log-log axes.
+# fitdistrplus labels the legend with the fitted family names ("lnorm",
+# "gamma") unless legendtext is given, so pass clean labels explicitly.
+leg    <- c("Lognormal", "Gamma")
+fitcol <- palette()[2:3]
+xlab_tp <- "Total phosphorus (\u00b5g/L)"
+png("figures/tp_fit_diagnostics.png", width = 10, height = 4.5, units = "in", res = 300)
+par(mfrow = c(1, 2))
+cdfcomp(fits, legendtext = leg, fitcol = fitcol, fitlty = 1, fitlwd = 2,
+        xlogscale = TRUE, main = "Empirical vs fitted CDF", xlab = xlab_tp)
+qqcomp(fits, legendtext = leg, fitcol = fitcol, xlogscale = TRUE, ylogscale = TRUE,
        main = "Q-Q plot (log-log)")
-cdfcomp(fits, legendtext = leg, fitcol = 2:4, xlogscale = TRUE, main = "Empirical vs fitted CDF",
-        xlab = "TP (\u00b5g/L)")
-ppcomp(fits, legendtext = leg, fitcol = 2:4, main = "P-P plot")
 dev.off()
 
 # Fitted densities on the log10 scale (whole range visible).
@@ -211,8 +196,7 @@ xg    <- 10^ygrid
 dens_log <- tibble(
   y = ygrid,
   Lognormal = dlnorm(xg, fit_ln$estimate[1], fit_ln$estimate[2]),
-  Gamma     = dgamma(xg, fit_ga$estimate[1], fit_ga$estimate[2]),
-  Weibull   = dweibull(xg, fit_wb$estimate[1], fit_wb$estimate[2])
+  Gamma     = dgamma(xg, fit_ga$estimate[1], fit_ga$estimate[2])
 ) |>
   pivot_longer(-y, names_to = "distribution", values_to = "fx") |>
   mutate(fy = fx * 10^y * log(10))
@@ -225,39 +209,29 @@ p_dens <- ggplot() +
   labs(title = "Fitted candidate densities, log10 scale",
        subtitle = "Dashed line: PWQO 30 \u00b5g/L",
        x = "log10(TP, \u00b5g/L)", y = "Density", colour = NULL) +
-  scale_colour_manual(values = c(Lognormal = palette()[2], Gamma = palette()[3],
-                                 Weibull = palette()[4])) +
+  scale_colour_manual(values = c(Lognormal = palette()[2], Gamma = palette()[3]),
+                      breaks = c("Lognormal", "Gamma")) +
   theme_minimal() + theme(legend.position = "top")
 ggsave("figures/tp_fitted_densities_log.png", p_dens, width = 7, height = 4.5, dpi = 300)
 
 # -----------------------------------------------------------------------------
 # 8. SENSITIVITY CHECKS
 # -----------------------------------------------------------------------------
-# (a) Treat the 20 BDL values as left-censored instead of DL/2 substitution.
-cens_df <- data.frame(
-  left  = ifelse(tp_clean$censored, NA, tp_clean$tp_ugL),
-  right = ifelse(tp_clean$censored, tp_clean$det_limit, tp_clean$tp_ugL)
-)
-fit_ln_cens <- fitdistcens(cens_df, "lnorm")
-sens_cens <- rbind(DL_half = fit_ln$estimate, censored_MLE = fit_ln_cens$estimate)
-print(round(sens_cens, 4))
-
-# (b) Samples from the same site are not independent (~8 per site).
+# Samples from the same site are not independent (~8 per site).
 #     Refit using one value per site (site median) and see whether the ranking
 #     of the candidate families changes.
 site_med <- tp_clean |> group_by(site) |> summarise(tp = median(tp_ugL)) |> pull(tp)
 fits_site <- list(
   lognormal = fitdist(site_med, "lnorm"),
   gamma     = fitdist(site_med, "gamma",
-                      start = list(shape = 0.5, rate = 0.5 / mean(site_med))),
-  weibull   = fitdist(site_med, "weibull")
+                      start = list(shape = 0.5, rate = 0.5 / mean(site_med)))
 )
 gof_site <- gofstat(fits_site, fitnames = names(fits_site))
 sens_site <- tibble(distribution = names(fits_site), AIC = gof_site$aic,
-                    BIC = gof_site$bic, AD = gof_site$ad) |> arrange(AIC)
+                    BIC = gof_site$bic) |> arrange(AIC)
 print(sens_site)
 
-sensitivity <- list(censoring = sens_cens, site_median = sens_site)
+sensitivity <- list(site_median = sens_site)
 
 # -----------------------------------------------------------------------------
 # 9. SAVE TARGET FOR THE METROPOLIS-HASTINGS SAMPLER
