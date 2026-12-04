@@ -71,7 +71,7 @@
 #' @export
 mh_sampler <- function(log_target, n_iter, x0, proposal) {
   
-  if (!is.numeric(n_iter) || length(n_iter) != 1 || !is.finite(n_iter) || n_iter != round(n_xiter)) {
+  if (!is.numeric(n_iter) || length(n_iter) != 1 || !is.finite(n_iter) || n_iter != round(n_iter)) {
     print("n_iter must be a single whole number, at least 2.")
     return(NULL)
   }
@@ -81,15 +81,14 @@ mh_sampler <- function(log_target, n_iter, x0, proposal) {
     return(NULL)
   }
 
-  if (!is.list(proposal) || !is.function(proposal$draw) ||
-      !is.function(proposal$log_q)) {
-    print("proposal must be a list with functions draw(x) and log_q(to, from), e.g. normal_rw(1)."))
+  if (!is.list(proposal) || !is.function(proposal$draw) || !is.function(proposal$log_q)) {
+    print("proposal must be a list with functions draw(x) and log_q(to, from), e.g. normal_rw(1).")
     return(NULL)
   }
 
   current_lp <- log_target(x0)
   if (length(current_lp) != 1 || !is.finite(current_lp)) {
-    print("log_target(x0) is not finite: choose a starting value inside the supiport of the target.")
+    print("log_target(x0) is not finite: choose a starting value inside the support of the target.")
     return(NULL)
   }
 
@@ -114,7 +113,7 @@ mh_sampler <- function(log_target, n_iter, x0, proposal) {
     lq_forward <- proposal$log_q(y, x_t)
     if (is.na(lq_forward) || lq_forward == -Inf) {
       log_r <- -Inf
-    } else {
+    } else {  
       log_r <- lp_y + proposal$log_q(x_t, y) - current_lp - lq_forward
       if (is.na(log_r)) {
         log_r <- -Inf
