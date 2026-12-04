@@ -85,3 +85,36 @@ tgt$log_density_z(log(10))  # pass tgt$log_density_z to the MH sampler
 tgt$p_exceed          # exact answer the MH estimate should reproduce
 ```
 
+## Use of generative AI
+
+The project was planned and directed by the authors, Félix Mainville and
+Matthew Kai Kai. The research questions, the simulation-study design, the
+choice of targets and proposal distributions, the environmental application,
+the structure of the package and the interpretation of all results are the
+authors' own.
+
+The authors used Claude Code (Anthropic, Claude Opus 5.5) as an AI coding
+assistant to help implement parts of that plan, working from the authors'
+instructions. The authors reviewed, tested and verified all AI-assisted code
+and documentation, and take full responsibility for it.
+
+AI-assisted, under the authors' direction:
+
+- Analysis code: `R/data_prep.R`, `R/fit_candidates.R`, `R/plots.R`,
+  `R/sensitivity.R`, `R/diagnostics.R`, `inst/analysis/environmental_fit.R`,
+  `inst/analysis/environmental_mh.R`, `inst/analysis/simulation_study.R`,
+  `data-raw/tp_clean.R`.
+- Supporting sampler code: the proposal constructors in `R/proposals.R`, the
+  target helpers `make_target()` and `log_target_z()`, and extending the
+  authors' `mh_sampler()` to accept a proposal argument with the Hastings
+  correction.
+- Documentation: roxygen comments (and the generated `man/*.Rd` and
+  `NAMESPACE`), this README, and the `testthat` tests.
+
+Written by the authors:
+
+- `mh_sampler()` in `R/mh_sampler.R`: Félix Mainville, including later fixes
+  and style changes to the sampler and proposals.
+- `inst/analysis/test_case_pwqmn_analysis.Rmd` (single-station adaptive MH
+  test case): Matthew Kai Kai.
+
