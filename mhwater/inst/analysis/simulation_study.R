@@ -118,29 +118,35 @@ idx <- function(t, s, n) {
   which(grid$target == t & grid$scale == s & grid$n_iter == n)
 }
 
-# (a) Trace plots: lognormal target, 10,000 iterations, the three scales.
-grDevices::png("figures/sim_trace_lognormal.png", width = 7, height = 6.5,
-               units = "in", res = 300)
-graphics::par(mfrow = c(3, 1), mar = c(4, 4, 2, 1))
-for (s in names(SCALES)) {
-  ch <- runs[[idx("lognormal", s, 10000)]]$chain
-  plot(ch$x, type = "l", xlab = "Iteration", ylab = "z = log(y)",
-       main = sprintf("%s scale (sd = %.2f), acceptance %.2f", s,
-                      SCALES[[s]] * 1.4, ch$accept_rate))
-  graphics::abline(v = 1000, lty = 2)
-}
-grDevices::dev.off()
-
+# (a) Trace plots, 10,000 iterations, the three scales, one file per target
+# (lognormal in the main text; normal and gamma in the appendix). Plotting
+# only: these are the chains already stored in `runs`, no new sampling.
 # (b) ACF after burn-in for the same three chains.
-# Top margin 3 lines (not 2) so the panel titles are not clipped.
-grDevices::png("figures/sim_acf_lognormal.png", width = 7, height = 3,
-               units = "in", res = 300)
-graphics::par(mfrow = c(1, 3), mar = c(4, 4, 3, 1))
-for (s in names(SCALES)) {
-  ch <- runs[[idx("lognormal", s, 10000)]]$chain
-  stats::acf(ch$x[-seq_len(1000)], lag.max = 50, main = paste(s, "scale"))
+# Top margin 3 lines (not 2) so the ACF panel titles are not clipped.
+for (t in names(targets)) {
+  ylab <- if (t == "normal") "x" else "z = log(y)"
+
+  grDevices::png(paste0("figures/sim_trace_", t, ".png"), width = 7,
+                 height = 6.5, units = "in", res = 300)
+  graphics::par(mfrow = c(3, 1), mar = c(4, 4, 2, 1))
+  for (s in names(SCALES)) {
+    ch <- runs[[idx(t, s, 10000)]]$chain
+    plot(ch$x, type = "l", xlab = "Iteration", ylab = ylab,
+         main = sprintf("%s scale (sd = %.2f), acceptance %.2f", s,
+                        SCALES[[s]] * targets[[t]]$sigma, ch$accept_rate))
+    graphics::abline(v = 1000, lty = 2)
+  }
+  grDevices::dev.off()
+
+  grDevices::png(paste0("figures/sim_acf_", t, ".png"), width = 7,
+                 height = 3, units = "in", res = 300)
+  graphics::par(mfrow = c(1, 3), mar = c(4, 4, 3, 1))
+  for (s in names(SCALES)) {
+    ch <- runs[[idx(t, s, 10000)]]$chain
+    stats::acf(ch$x[-seq_len(1000)], lag.max = 50, main = paste(s, "scale"))
+  }
+  grDevices::dev.off()
 }
-grDevices::dev.off()
 
 # (c) RMSE of the tail-probability estimate vs chain length, per target.
 grDevices::png("figures/sim_rmse_by_length.png", width = 8, height = 3,
